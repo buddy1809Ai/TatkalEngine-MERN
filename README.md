@@ -1,8 +1,8 @@
 # TatkalEngine (MERN)
 
-**High-Rush Flash Booking, Queue Fairness & Concurrency Control Platform** built with **MongoDB Atlas, Express.js, React 18, Node.js, Mongoose, Tailwind CSS, Socket.io, Google Identity Services, and TMDB**.
+A train and movie ticket booking app that prevents double booking, built with MERN.
 
-> **Educational Simulation Notice:** All trains, routes, berths, multiplex showtimes, cinema seats, PNR passes, ticket bookings, and payment confirmations (`UPI`, `CARD`, `NET_BANKING` labeled `SIMULATED_DEMO`) operate strictly inside TatkalEngine's own MongoDB database. TatkalEngine does **not** connect to IRCTC, real cinema box-office portals, or real payment gateways.
+> **Simulation Only:** All trains, routes, berths, multiplex showtimes, cinema seats, PNR passes, ticket bookings, and payment confirmations (`UPI`, `CARD`, `NET_BANKING` labeled `SIMULATED_DEMO`) operate strictly inside TatkalEngine's own MongoDB database. TatkalEngine does **not** connect to IRCTC, real cinema box-office portals, or real payment gateways.
 
 ---
 
@@ -176,7 +176,7 @@ sequenceDiagram
 
 ## 6. Database Schema Diagram
 
-All 11 Mongoose collections are stored inside `tatkal_engine` with explicit unique, compound, partial, and TTL indexes:
+All 11 Mongoose collections live inside `tatkal_engine` with unique, compound, partial, and TTL indexes (only `TelemetryLog` uses a 7-day TTL index on `createdAt`; `InventoryUnit` and `MovieSeat` keep non-TTL indexes on `holdExpiresAt`):
 
 ```mermaid
 erDiagram
@@ -300,13 +300,13 @@ Base URL: `/api` (Development: `http://localhost:5000/api`). Protected routes ex
 
 | Method | URL | Auth | Purpose & Responses |
 |---|---|---|---|
-| `GET` | `/api/health` | Public | Returns non-sensitive readiness for Express API, MongoDB connection, Socket.io client count, and TMDB provider status (`status: "ok"` / `"degraded"`, `ready: boolean`). Never exposes secrets or URIs. |
+| `GET` | `/api/health` | Public | Returns non-sensitive readiness for Express API, MongoDB connection, CORS config status (`cors.configuredOriginsCount`, `cors.usingDefaultLocalhostOnly`), Socket.io client count, and TMDB provider status (`status: "ok"` / `"degraded"`, `ready: boolean`). Never exposes secrets or URIs. |
 
 ### Authentication (`/api/auth`)
 
 | Method | URL | Auth | Purpose | Request Body | Response / Error Codes |
 |---|---|---|---|---|---|
-| `POST` | `/api/auth/register` | Public | Create `LOCAL` user account | `name`, `email`, `password` (min 8 chars) | `201 { token, user }`; `400` validation error; `409 EMAIL_ALREADY_EXISTS` |
+| `POST` | `/api/auth/register` | Public | Create `LOCAL` user account | `name`, `email`, `password` (min 6 chars) | `201 { token, user }`; `400` validation error; `409 EMAIL_ALREADY_EXISTS` |
 | `POST` | `/api/auth/login` | Public | Email/password sign-in | `email`, `password` | `200 { token, user }`; `401` uniform invalid-credentials message |
 | `POST` | `/api/auth/demo` | Public | Instant demo persona session | `persona` (`"Aman"` or `"Priya"`) | `200 { token, user }`; `400` invalid persona |
 | `GET` | `/api/auth/google/config` | Public | Public GIS setup status | Query params: none | `200 { configured, enabled, clientId }` (Client ID only, never secret) |
@@ -324,7 +324,7 @@ Base URL: `/api` (Development: `http://localhost:5000/api`). Protected routes ex
 | `GET` | `/api/drops/:slug/units` | Public | Paginated sanitized unit/berth inventory | Query: `section`, `page`, `limit` | `200 { units, pagination, summary }`; `404` unknown drop |
 | `POST` | `/api/queue/:slug/join` | JWT Required | Issue atomic FIFO queue ticket (`WAITING` or instant `ADMITTED`) | Param: `slug` | `201` (new) / `200` (existing) `{ created, status, tokenNumber, position, ... }`; `404` |
 | `GET` | `/api/queue/:slug/status` | JWT Required | Poll FIFO queue position or admission expiry | Param: `slug` | `200 { status, tokenNumber, position, ... }`; `404` not in queue; `410` expired window |
-| `DELETE` | `/api/queue/:slug/leave` | JWT Required | Leave waiting room cleanly | Param: `slug` | `200 { left, ... }` |
+| `DELETE` | `/api/queue/:slug/leave` | JWT Required | Leave waiting room | Param: `slug` | `200 { left, ... }` |
 
 ### Railway / Drop Bookings (`/api/bookings`)
 
@@ -386,7 +386,7 @@ Booking write endpoints (`hold`, `confirm`, `cancel`) use the sliding-window rat
 ## 9. TMDB Integration & Attribution
 
 - Configured optionally via `TMDB_API_KEY` (supports TMDB v3 API key or v4 Bearer Read Token strictly on the Express backend; never exposed to browser JavaScript).
-- Resolves official TMDB image base URLs (`/configuration`), deduplicates releases across Indian discovery endpoints (`/discover/movie` India languages + `/movie/now_playing`, `popular`, `upcoming`, `top_rated`, `trending`), handles `HTTP 429` backoffs + transient socket retries, caches responses for 15 minutes, and falls back seamlessly to the local catalog when offline or unconfigured.
+- Resolves official TMDB image base URLs (`/configuration`), deduplicates releases across Indian discovery endpoints (`/discover/movie` India languages + `/movie/now_playing`, `popular`, `upcoming`, `top_rated`, `trending`), handles `HTTP 429` backoffs + transient socket retries, caches responses for 15 minutes, and falls back to the local catalog when offline or unconfigured.
 - **Required Attribution:** *"This product uses the TMDB API but is not endorsed or certified by TMDB."*
 
 ---
@@ -405,7 +405,7 @@ Template files are included for both monorepo development and split cloud hostin
 
 | Variable | Side | Required | Purpose |
 |---|---|---|---|
-| `MONGODB_URI` | Backend | Yes | Real `mongodb+srv://...` or `mongodb://...` URI (placeholder `<...>` values fail fast cleanly) |
+| `MONGODB_URI` | Backend | Yes | Real `mongodb+srv://...` or `mongodb://...` URI (with placeholder `<...>` values, Express starts in degraded mode returning HTTP `503 DATABASE_UNAVAILABLE` on data routes while `server/scripts/seed.js` exits with code `1`) |
 | `JWT_SECRET` | Backend | Yes | Cryptographically random secret (`32+` characters) for TatkalEngine JWTs |
 | `CLIENT_URL` | Backend | Yes | Comma-separated allowed CORS origins (`http://localhost:5173` in dev; `https://<frontend>` in prod) |
 | `PORT` | Backend | No | HTTP + Socket.io port (`5000` default) |
@@ -463,6 +463,7 @@ Optional load test script against a temporary disposable seat (`isLabDisposable`
 5. **Google OAuth Testing Mode:** While the Google Cloud app stays in Testing mode, Google Sign-In allows only Google accounts added under Test Users.
 6. **Small Seeded Cinema Dataset:** Only 6 demo cinemas across 3 cities (`Nagpur`, `Mumbai`, `Pune`) are seeded.
 7. **Client-Side JWT Storage (`localStorage`):** JWT is stored in `localStorage`, which is exposed if the site has an XSS bug. An `httpOnly` cookie would be safer for production.
+8. **Minimum Password Length (`6` Characters):** Register endpoint (`POST /api/auth/register` in `server/services/authService.js`) only checks for a minimum of 6 characters in the password; production should use a stronger rule.
 
 ---
 
