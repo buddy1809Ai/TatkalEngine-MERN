@@ -1,0 +1,17 @@
+node_modules/
+dist/
+client/dist/
+coverage/
+.vercel/
+.railway/
+.env
+.env.*
+!.env.example
+server/.env
+server/.env.*
+!server/.env.example
+client/.env
+client/.env.*
+!client/.env.example
+*.log
+.DS_Store
