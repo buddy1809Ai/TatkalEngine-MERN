@@ -21,7 +21,7 @@ TatkalEngine runs cleanly as two independently managed services plus MongoDB Atl
 | Option | Free / Student Tier | Socket.io WebSocket Support | Cold Start / Persistence | Build & Start Simplicity | Verdict |
 |---|---|---|---|---|---|
 | **Vercel (Frontend) + Render Free (Backend)** | Free hobby tiers for both (`$0/mo`, no billing required on basic hobby plans where available) | Full HTTP + WebSocket support while Render instance is awake | Render Free spins down after ~15 min inactivity (~30–50s first wakeup; background timers pause while asleep) | Very simple: Vercel Root `client` (`npm run build` -> `dist`); Render Root `server` (`npm start`) | **Recommended `$0` Student Option** |
-| **Vercel (Frontend) + Railway (Backend)** | Usage-based trial / `$5/mo` Hobby allowance | Excellent persistent WebSockets with minimal cold starts | Stays warm cleanly while credit remains; auto-sleep optional | Native monorepo folder root (`server`), zero config | **Best Always-On Demo UX** (check credit balance) |
+| **Vercel (Frontend) + Railway (Backend)** | Usage-based trial / `$5/mo` Hobby allowance | Excellent persistent WebSockets with minimal cold starts | Stays warm cleanly while credit remains; auto-sleep optional | Native monorepo folder root (`server`), zero config | **Always-On Option** (check credit balance) |
 | **Single Render Web Service (Static + API)** | Free tier (`$0/mo`) | Full WebSocket support | Same 15 min idle sleep on free tier | Requires wiring Express static serving if combined; separate deploy stays cleaner | **Alternative Single-Vendor Setup** |
 
 > **Important Check on Background Sweepers & Free Tiers:** Even if a free backend host sleeps overnight and wakes slowly, TatkalEngine still runs **lazy hold-expiry enforcement** inside read/checkout requests (`holdExpiryService.js`), so expired holds cannot block inventory once a user visits.
@@ -61,7 +61,7 @@ Never share real `.env` files across environments or commit them to Git.
   - Start Command: `npm start` (`node server.js`, binds `0.0.0.0` via `process.env.HOST || "0.0.0.0"` on `process.env.PORT || 5000`)
   - Health Check Path: `/api/health`
   - Reverse Proxy Setting: Express enables `app.set("trust proxy", 1)` so `X-Forwarded-For` from Railway/Render proxies maps `req.ip` accurately for rate limiting.
-  - Note on `railway.json` / `railway.toml`: Legacy Config-as-Code files were retired on December 1, 2026. Setting Root Directory `server` in Railway's service settings picks up `server/package.json` (`engines.node >= 20`, `"start": "node server.js"`) cleanly without legacy config files.
+  - Railway config: Setting Root Directory `server` in Railway's service settings picks up `server/package.json` (`engines.node >= 20`, `"start": "node server.js"`) directly.
 - **Frontend (`client/` on Vercel / Netlify):**
   - Root Directory: `client`
   - Build Command: `npm run build`
@@ -78,7 +78,7 @@ Never share real `.env` files across environments or commit them to Git.
 ### Authentication Session Security & Storage Trade-Off
 
 - TatkalEngine stores the short-lived application JWT in browser `localStorage` (`tatkal_mern_jwt`) and synchronizes session state plus sign-out events cleanly across tabs via both native `storage` events and `BroadcastChannel("tatkal_auth_sync")`, rather than relying on cross-origin cookies.
-- **Why this trade-off fits separate Vercel + Railway origins:** `SameSite=Lax` HttpOnly cookies do not travel automatically from `https://<app>.vercel.app` to `https://<api>.up.railway.app` without `SameSite=None; Secure` + custom domain / CSRF protection, whereas `localStorage` + `Authorization: Bearer` headers persist cleanly across page refreshes and enforce instant cross-tab logout. Never store unvalidated client profile objects as authorization proof; every privileged HTTP request and Socket.io handshake re-verifies the signed Bearer JWT on Express.
+- **Trade-off & XSS limitation:** `SameSite=Lax` HttpOnly cookies do not travel automatically from `https://<app>.vercel.app` to `https://<api>.up.railway.app` without `SameSite=None; Secure`, custom domain setup, or CSRF protection, so this project uses `localStorage` + `Authorization: Bearer` headers. However, storing a JWT in `localStorage` exposes the token if the site ever has an XSS vulnerability — an `httpOnly` cookie would be safer for production.
 
 ---
 
@@ -91,7 +91,7 @@ TatkalEngine uses **Google Identity Services (GIS)** in [GoogleSignInButton.jsx]
    - Add your exact production origin: `https://<your-frontend-domain>` (must match `https`, hostname, and contain **no trailing slash or path**).
    - No **Authorized redirect URI** is needed unless you later migrate from GIS credential callback to an authorization-code redirect flow.
 2. **OAuth Consent Screen (`Testing` vs `In Production`):**
-   - **Testing Mode:** Allows login **only** for Gmail addresses explicitly listed under **Test Users** (capped at 100 test users; great for personal/recruiter-guided demos without Google review).
+   - **Testing Mode:** Allows login **only** for Google accounts explicitly listed under **Test Users** (capped at 100 test users; useful for small testing demos without Google review).
    - **Public User Access (`Publish App`):** Lets any external Google user sign in, requires adding your **Authorized Domain** (custom domain you own—Vercel/Render shared domains generally cannot pass domain ownership verification for unverified sensitive scopes), a privacy policy link, and application homepage link.
 3. **Google Verification Triggers:**
    - TatkalEngine requests only basic sign-in identity fields (`sub`, `email`, `email_verified`, `name`, `picture` via GIS `idToken`). Avoid adding restricted Workspace/Drive/Gmail scopes so you do not trigger paid third-party CASA security assessments.

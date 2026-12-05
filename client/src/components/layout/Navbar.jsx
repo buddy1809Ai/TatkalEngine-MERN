@@ -6,7 +6,7 @@ const NAV_ITEMS = [
   { id: "storefront", label: "Find Trains", icon: Train },
   { id: "movies", label: "Movies", icon: Clapperboard },
   { id: "bookings", label: "My Bookings", icon: Ticket },
-  { id: "lab", label: "Engineering Lab", icon: FlaskConical }
+  { id: "lab", label: "Testing", icon: FlaskConical }
 ];
 
 export default function Navbar({
@@ -82,7 +82,7 @@ export default function Navbar({
               }`}
             >
               {isLabRoute
-                ? "Engineering Proof Lab"
+                ? "Testing Page"
                 : inMovieMode
                 ? "Movie Ticket Booking"
                 : "High-Demand Railway Booking"}

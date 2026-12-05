@@ -436,7 +436,7 @@ export default function EngineeringLab({
             <FlaskConical className="h-6 w-6" aria-hidden="true" />
           </div>
           <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-[#172033]">
-            Engineering Proof Lab
+            Testing Page
           </h1>
           <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-[#64748B] sm:text-sm">
             See how TatkalEngine prevents double booking in both Railway and Movie ticketing when multiple users compete for the same seats. Sign in to run live concurrency tests safely.
@@ -465,7 +465,7 @@ export default function EngineeringLab({
               id="lab-page-title"
               className="text-2xl font-extrabold tracking-tight text-[#172033]"
             >
-              Engineering Proof Lab
+              Testing Page
             </h1>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#64748B] sm:text-sm">
               See how TatkalEngine prevents double booking across both Railway and Movie booking engines when multiple users compete for the same seats.

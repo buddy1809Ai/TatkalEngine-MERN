@@ -19,56 +19,57 @@
 9. [TMDB Integration & Attribution](#9-tmdb-integration--attribution)
 10. [Installation & Environment Setup](#10-installation--environment-setup)
 11. [Running Locally & Automated Testing](#11-running-locally--automated-testing)
-12. [Deployment & Recruiter Guides](#12-deployment--recruiter-guides)
+12. [Deployment Notes](#12-deployment-notes)
 13. [Known Limitations](#13-known-limitations)
+14. [How It Works (4 Main Flows)](#14-how-it-works-4-main-flows)
 
 ---
 
 ## 1. Problem Statement
 
-High-demand ticketing platforms—such as Indian Railway Tatkal openings and opening-day cinema drops—fail under naive web implementations due to four classic concurrency bugs:
+When many users try to book limited train berths or movie seats at the same time, basic check-then-update code breaks in four ways:
 
-1. **TOCTOU Double Booking:** Two users read `status === "AVAILABLE"` at the same millisecond and both overwrite the same berth or seat.
-2. **Deadlocks on Multi-Seat Holds:** Locking seats in inconsistent user selection order causes circular lock contention.
-3. **Duplicate Charges on Network Retries:** Clicking **Pay** twice or retrying after a timeout creates multiple confirmed tickets for one order.
-4. **Hold Hoarding & Stale State:** Abandoned checkouts keep seats locked indefinitely unless expiry reclamation is enforced safely.
+1. **Double booking (race condition):** Two users check the same seat at the same time, both see it is available, and both overwrite it.
+2. **Partial multi-seat failures:** When a user picks several seats and one of them fails, the seats already locked must be released.
+3. **Duplicate bookings on retry:** Clicking Pay twice or retrying after a slow network timeout can create two confirmed tickets for one booking.
+4. **Seats stuck after abandoned checkout:** If a user leaves before paying, that seat stays blocked unless expired holds are cleared.
 
 ---
 
 ## 2. Solution Overview
 
-TatkalEngine demonstrates and stress-tests practical backend concurrency patterns inside a realistic two-domain reservation platform:
+TatkalEngine handles these problems across two booking modules (trains and movies):
 
-- **MongoDB Document-Level Atomicity:** Conditional `findOneAndUpdate` filters guarantee at most one contender can win a berth or seat lock, returning deterministic `HTTP 409 Conflict` responses to losers.
-- **Per-Show & Per-Drop Isolation:** Railway units are isolated by `(dropId, unitCode)` and cinema seats by `(showId, seatCode)`.
-- **FIFO Waiting Room + Timed Holds:** High-rush drops gate access using atomic queue sequence counters (`queueSequence`), `300s` admission windows, and `120s` seat holds.
-- **User-Scoped Idempotent Checkout:** Payment confirmation hashes `{ holdToken, paymentMethod }` and enforces uniqueness on `(userId, idempotencyKey)`.
-- **Live Engineering Proof Lab:** Built-in interactive benchmark suite proving unsynchronized TOCTOU failures side-by-side against TatkalEngine's live Express endpoints using real Node.js HTTP worker pools.
+- **Atomic seat locking:** MongoDB `findOneAndUpdate` checks seat availability and updates `status` to `HELD` in one step. Only one request succeeds; others get `HTTP 409`.
+- **Consistent multi-seat lock order:** Selected seat IDs are sorted so multiple seats are always locked in a consistent order, and earlier seats are rolled back if any later seat fails.
+- **Separate train and movie inventory:** Train berths are scoped per train (`dropId, unitCode`) and movie seats per showtime (`showId, seatCode`).
+- **FIFO waiting room and timed holds:** Rush train drops assign sequential queue tokens (`queueSequence`) with a `300s` admission window and `120s` temporary holds.
+- **Idempotent checkout:** Confirming payment checks `(userId, idempotencyKey)` and hashes `{ holdToken, paymentMethod }` so safe retries return the same booking without creating a second ticket.
+- **Testing page (concurrency demo):** A built-in page that compares an in-memory simulated race against real concurrent HTTP requests sent to the backend hold APIs.
 
 ---
 
 ## 3. Key Features
 
 ### Railway Storefront (`#trains`)
-- Search corridor trains using an illustrative 20-station Indian Railway autocomplete (station code, name, or city), swap/clear controls, identical-station validation, coach tier filters (`1A`, `2A`, `3A`, `SL`), and availability filters (`EXPRESS_TATKAL`).
-- FIFO Virtual Waiting Room with real-time Socket.io position broadcasts (`queue-position`, `queue-admitted`, `queue-batch-admitted`).
-- Interactive coach/berth selector (`1–4` units per booking), server-authoritative pricing, simulated payment checkout, printable PNR/QR Digital Pass (`TE-...`), and FIFO Waitlist promotion when confirmed bookings cancel.
+- Search 6 seeded corridor trains using a 20-station autocomplete (code, name, or city), swap/clear buttons, same-station validation, coach tier filters (`1A`, `2A`, `3A`, `SL`), and availability filters (`EXPRESS_TATKAL`).
+- Rush-enabled trains use a FIFO waiting room (`queueSequence`) with live Socket.io updates (`queue-position`, `queue-admitted`, `queue-batch-admitted`).
+- Pick `1–6` berths from coach bays (`3A`, `2A`, `1A`, `SL`), review backend-calculated fare, pay at checkout (**UI offers Demo UPI and Demo Card; the API also accepts NET_BANKING**), view/print a PNR/QR pass (`TE-...`), and promote waitlisted bookings in FIFO order when a confirmed ticket is cancelled.
 
 ### Movie Discovery & Multiplex Ticketing (`#movies`)
-- Live India-prioritized catalog via server-side TMDB proxy (`Now Showing`, `Popular`, `Upcoming`, `Top Rated`, `Trending`, `Search`, language/genre filters, and pagination) with resilient `LOCAL_FALLBACK` across 18 seeded titles.
-- City, multiplex cinema, date, and showtime selector (`PVR`, `INOX`, `Cinepolis`) with isolated auditorium seat maps (`PREMIUM` / `STANDARD` rows `A–G`), `1–6` sorted multi-seat locking, QR digital movie pass (`TE-MV-...`), and atomic seat restoration on cancellation.
+- Fetches movies from the TMDB API through Express (`Now Showing`, `Popular`, `Upcoming`, `Top Rated`, `Trending`, search, language/genre filters, and pagination) and falls back to 18 seeded local titles (`LOCAL_FALLBACK`) if `TMDB_API_KEY` is missing or TMDB is unreachable.
+- Choose city (`Nagpur`, `Mumbai`, `Pune`), seeded cinema (`PVR`, `INOX`, `Cinepolis`, `MovieMax`), date, and showtime, then select `1–6` seats on a row `A–H` auditorium map (`PREMIUM` and `STANDARD`), confirm with simulated payment and QR ticket (`TE-MV-...`), and release seats back to the show if cancelled.
 
-### Authentication & Identity Safety
-- **Sign in with Google** (Google Identity Services frontend button + backend cryptographic ID token verification via `google-auth-library`).
-- **Email / Password** registration and login with `bcryptjs` hashing (`cost 10`) and uniform invalid-credential messaging.
-- **One-Click Demo Personas** (`Aman` and `Priya`) plus explicit authenticated account linking (`POST /api/auth/google/link`) that blocks silent password-account takeover.
+### Authentication
+- **Sign in with Google:** Frontend Google Identity Services button sends the Google ID token to Express, where `google-auth-library` checks signature, `aud`, `iss`, `exp`, and `email_verified` before issuing a JWT.
+- **Email / Password:** Registration and login hash passwords with `bcryptjs` (cost factor `10`).
+- **Demo Logins & Account Linking:** One-click `Aman` and `Priya` demo buttons, plus `POST /api/auth/google/link` while signed in; unlinked Google sign-ins matching an existing password account are blocked with `409 ACCOUNT_LINK_REQUIRED`. JWTs are stored in `localStorage` and synced across browser tabs on logout via `storage` events and `BroadcastChannel`.
 
-### Engineering Proof Lab (`#lab`)
-- **System Health Monitor:** Live `/api/health` readiness across Express API, MongoDB Atlas, Socket.io, and TMDB provider status.
-- **Naive TOCTOU vs Safe Atomic Demo:** Reproduces parallel double-wins vs single-winner atomic locking.
-- **Cinema Seat `F10` Concurrency Race:** Fires concurrent patrons at one multiplex seat inside an isolated lab show.
-- **Bounded HTTP Concurrency Storm + Recharts Analytics:** Runs `10–300` real HTTP hold requests from bounded socket pools and charts `P50`, `P95`, `P99`, `min`, `max`, throughput, and `HTTP 429` rate-limiter demos.
-- **Safe Sandbox Reset:** Removes only disposable `isLabDisposable` / `isLabTelemetry` records, never touching customer bookings or seeded inventory.
+### Testing Page (Concurrency Demo) (`#lab`)
+- **Health Check Card:** Reads `/api/health` for API, MongoDB connection, CORS config status, Socket.io, and TMDB status.
+- **Naive vs Safe Comparison:** Runs an in-memory simulated unsafe check-then-update (`naiveSimulatedWinners`) alongside real atomic backend hold calls.
+- **Concurrent Request Runner (`10–300` requests):** Sends real concurrent HTTP hold requests using Node worker pools against disposable Railway berths (`/api/lab/storm`) or Movie seats (`/api/lab/movie-storm`), displays `P50`, `P95`, `P99`, `avg`, `409` conflicts, and `429` rate-limit counts.
+- **Cinema Seat `F10` Race & Reset:** Lets multiple simulated patrons race for one disposable movie seat (`F10`), and cleans up only `isLabDisposable` seats and `isLabTelemetry` logs on Reset without touching user bookings.
 
 ---
 
@@ -76,14 +77,14 @@ TatkalEngine demonstrates and stress-tests practical backend concurrency pattern
 
 | Layer | Technology | Role in TatkalEngine |
 |---|---|---|
-| **Frontend** | React 18, Vite 5, Tailwind CSS 3 | Responsive SPA (`1440px` to `360px`) with hash state preservation |
-| **Charts & Assets** | Recharts, Lucide React, `qrcode` | Latency distribution charts, crisp UI icons, client QR passes |
-| **Real-Time Client** | `socket.io-client` | Authenticated live seat/queue room updates |
-| **Backend** | Node.js, Express 4 | REST API, sliding-window rate limiter, fail-fast DB readiness guard |
-| **Database & ODM** | MongoDB Atlas, Mongoose 8 | Atomic conditional updates, partial unique indexes, optional ReplSet TX |
-| **Auth** | `jsonwebtoken`, `bcryptjs`, `google-auth-library` | Stateless JWT sessions, password hashing, Google ID token verification |
-| **External Media API** | TMDB REST v3 / v4 (server-side only) | Movie metadata, search, trailers, cast & `w500`/`w1280` images |
-| **Automated Testing** | Node Test Runner (`node --test`), `mongodb-memory-server` | `49` isolated integration tests across `11` sequential suites |
+| **Frontend** | React 18, Vite 5, Tailwind CSS 3 | Single-page UI with responsive layouts (tested `320px` to `1440px`; CSS breakpoints up to `1440px`) and hash routes (`#trains`, `#movies`, `#bookings`, `#lab`) |
+| **Charts & Assets** | Recharts, Lucide React, `qrcode` | Latency stats display, UI icons, and client-side QR pass rendering |
+| **Real-Time Client** | `socket.io-client` | Receives live seat status and waiting-room queue updates |
+| **Backend** | Node.js, Express 4 | REST API, in-memory rate limiter, fast `503` check when DB is disconnected |
+| **Database & ODM** | MongoDB Atlas, Mongoose 8 | Conditional `findOneAndUpdate`, partial unique indexes, and optional replica-set transactions |
+| **Auth** | `jsonwebtoken`, `bcryptjs`, `google-auth-library` | App JWT login, password hashing, and Google ID token verification |
+| **External Media API** | TMDB REST v3 / v4 (server-side only) | Fetches movie listings, search, trailers, cast, and images (`w500` / `w1280`) |
+| **Automated Testing** | Node Test Runner (`node --test`), `mongodb-memory-server` | Sequential backend integration tests (exact command & count in Section 11) |
 
 ---
 
@@ -128,7 +129,7 @@ flowchart TD
     R2 --> R3{"rushModeActive?"}
     R3 -->|"Yes"| R4["Join FIFO Queue (POST /api/queue/:slug/join)"]
     R4 --> R5["Wait for Batch Admission (Socket.io / Polling)"]
-    R3 -->|"No / ADMITTED"| R6["Select Coach & Berths (1-4 Units)"]
+    R3 -->|"No / ADMITTED"| R6["Select Coach & Berths (1-6 Units)"]
     R5 --> R6
     R6 --> R7["Lock Atomic 120s Hold (POST /api/bookings/hold)"]
     R7 -->|"If Sold Out"| R11["Join Section Waitlist (POST /api/bookings/waitlist)"]
@@ -331,7 +332,7 @@ Write endpoints (`hold`, `confirm`, `waitlist`, `cancel`) are protected by the p
 
 | Method | URL | Auth | Purpose | Request Headers / Body | Response / Error Codes |
 |---|---|---|---|---|---|
-| `POST` | `/api/bookings/hold` | JWT Required | Lock `1–4` units atomically for `HOLD_DURATION_SECONDS` | `dropSlug`, `unitIds[]`, `passengers[]` | `201 { holdToken, holdExpiresAt, totalAmountInr, remainingSeconds }`; `400` validation; `409` unit conflict |
+| `POST` | `/api/bookings/hold` | JWT Required | Lock `1–6` units atomically for `HOLD_DURATION_SECONDS` | `dropSlug`, `unitIds[]`, `passengers[]` | `201 { holdToken, holdExpiresAt, totalAmountInr, remainingSeconds }`; `400` validation; `409` unit conflict |
 | `POST` | `/api/bookings/confirm` | JWT Required | Idempotent simulated payment & `CNF` PNR confirmation | Header `Idempotency-Key`; Body `holdToken`, `paymentMethod` (`UPI`/`CARD`/`NET_BANKING`) | `201` (new) / `200` (`idempotentReplay: true`) `{ booking, pnr }`; `400` credential/method guard; `402` payment failed; `409` expired hold or idempotency mismatch |
 | `POST` | `/api/bookings/waitlist` | JWT Required | Join FIFO section waitlist when units sell out | `dropSlug`, `sectionCode`, `passengers[]` | `201 { booking, pnr, waitlistPosition }`; `409` if open units exist |
 | `GET` | `/api/bookings/my` | JWT Required | List authenticated user's train/drop bookings | None | `200 { count, bookings }` |
@@ -356,7 +357,7 @@ Booking write endpoints (`hold`, `confirm`, `cancel`) use the sliding-window rat
 | `GET` | `/api/movies/bookings/ref/:ref` | JWT Required | Owner-only movie digital pass lookup | Param: `ref` (`TE-MV-...`) | `200 { booking }`; `403` non-owner; `404` not found |
 | `POST` | `/api/movies/bookings/:bookingId/cancel` | JWT Required | Cancel confirmed ticket, mark `REFUNDED`, restore show seats | Param: `bookingId` | `200 { booking, releasedSeatCodes, alreadyCancelled }`; `403` non-owner |
 
-### Engineering Proof Lab (`/api/lab`, JWT Required)
+### Testing Page APIs (`/api/lab`, JWT Required)
 
 | Method | URL | Auth | Purpose | Request Query / Body | Response / Error Codes |
 |---|---|---|---|---|---|
@@ -372,12 +373,13 @@ Booking write endpoints (`hold`, `confirm`, `cancel`) use the sliding-window rat
 
 ## 8. Booking & Concurrency Deep Dive
 
-- **MongoDB Atomic Inventory Updates ([inventoryService.js](server/services/inventoryService.js), [movieBookingService.js](server/services/movieBookingService.js)):** Seats/units are locked via conditional `findOneAndUpdate({ _id, status: { $in: ... } })` requiring either `status: "AVAILABLE"` or an expired hold (`status: "HELD", holdExpiresAt: { $lte: now }`), incrementing `version` atomically. Multi-seat requests sort IDs lexicographically first and run inside MongoDB multi-document ACID transactions (`runWithOptionalTransaction`) when connected to a replica set (such as MongoDB Atlas) or deterministic compensation cleanup on standalone instances.
-- **FIFO Waiting Room ([queueService.js](server/services/queueService.js)):** Rush-enabled drops increment `DropEvent.queueSequence` atomically via `$inc`, deduplicate active queue tickets per `(dropId, userId)` partial unique index, promote batches on a periodic interval + admission trigger, and emit room-scoped Socket.io events.
-- **Temporary Seat Holds & Sweeper ([holdExpiryService.js](server/services/holdExpiryService.js)):** Holds expire in `HOLD_DURATION_SECONDS` (`120s` default) without deleting documents (no TTL deletion on `InventoryUnit`/`MovieSeat`). Both lazy expiry checks during reads/checkouts and a periodic `HOLD_SWEEP_INTERVAL_MS` (`2000ms`) sweeper reclaim stale holds and broadcast `hold-expired` events.
-- **Idempotent Checkout ([bookingService.js](server/services/bookingService.js), [movieBookingService.js](server/services/movieBookingService.js)):** Clients send a `UUIDv4` `Idempotency-Key` header. The backend hashes `{ holdToken, paymentMethod }` using SHA-256 and enforces `(userId, idempotencyKey)` uniqueness via a partial unique index—replays with identical parameters return the original PNR/reference (`HTTP 200`), while mismatched payloads return `HTTP 409`.
-- **Simulated Payments ([paymentService.js](server/services/paymentService.js)):** Supports `UPI`, `CARD`, and `NET_BANKING` labeled `SIMULATED_DEMO`. Rejects any real-looking card fields (`cardNumber`, `cvv`, etc.) with `400`, ignores client price tampering, computes all fares/fees strictly on the server, and deterministically supports failure testing.
-- **Google Authentication ([googleAuthService.js](server/services/googleAuthService.js)):** Backend verifies every Google credential token using `OAuth2Client.verifyIdToken`, checking cryptographic signature, `aud === GOOGLE_CLIENT_ID`, Google `iss` (`accounts.google.com` / `https://accounts.google.com`), `exp`, `email_verified === true`, and `sub` before issuing TatkalEngine's own JWT.
+- **Atomic Seat Locking & Multi-Seat Order:** **Step 1:** `validateAndNormalizeUnitIds()` ([validators.js](server/utils/validators.js)) sorts selected IDs first, before any DB transaction starts, to keep lock order consistent. **Step 2:** Single-unit holds use one atomic conditional `findOneAndUpdate`, while multi-unit holds loop through those sorted IDs one by one inside `runWithOptionalTransaction()` ([dbTransaction.js](server/utils/dbTransaction.js)) via `acquireHold()` ([inventoryService.js](server/services/inventoryService.js)) or `acquireMovieSeatHold()` ([movieBookingService.js](server/services/movieBookingService.js)). On a replica set (MongoDB Atlas), failure aborts `session.withTransaction()`; on standalone MongoDB (`session === null`), the catch block runs `releaseUnitsByHoldToken()` or `releaseMovieSeatsByHoldToken()`.
+- **Hold Expiry (`120s`) & 2s Sweeper:** Holds default to `HOLD_DURATION_SECONDS` (`120s` in `getHoldDurationSeconds()`) without MongoDB TTL deletion so seat rows stay intact. If a user submits checkout late, `expireHoldTokenLazily()` ([holdExpiryService.js](server/services/holdExpiryService.js)) or `expireMovieHoldLazily()` ([movieBookingService.js](server/services/movieBookingService.js)) frees stale seats; in parallel, `startHoldSweeper()` / `sweepExpiredHolds()` runs every `2000ms` (`HOLD_SWEEP_INTERVAL_MS`), broadcasts Socket expiry events, and triggers train waitlist promotion.
+- **Idempotent Checkout & `409` Check:** `confirmBooking()` ([bookingService.js](server/services/bookingService.js)) and `confirmMovieBooking()` ([movieBookingService.js](server/services/movieBookingService.js)) hash `{ holdToken, paymentMethod }` via SHA-256 in `computeIdempotencyRequestHash()` / `computeMovieIdempotencyHash()` (`module: "MOVIE"` added for cinema). Before charging or confirming, `resolveReplayResponse()` / `resolveMovieBookingReplay()` checks `(userId, idempotencyKey)` (backed by partial unique indexes): same payload returns the old booking (`HTTP 200`), while a different payload returns `HTTP 409`.
+- **Cancellation & FIFO Waitlist:** `cancelBooking()` ([bookingService.js](server/services/bookingService.js)) uses conditional `Booking.findOneAndUpdate` so repeated cancel clicks cannot free berths twice, then resets `InventoryUnit` rows and calls `promoteForReleasedUnits()` ([waitlistService.js](server/services/waitlistService.js)). Movie cancellations run `cancelMovieBooking()` ([movieBookingService.js](server/services/movieBookingService.js)) to mark `REFUNDED` and restore `MovieSeat` rows.
+- **Waiting Room Queue & Rate Limit:** `joinQueue()` and `processBatchAdmission()` ([queueService.js](server/services/queueService.js)) use `DropEvent.$inc.queueSequence` for FIFO tokens, prevent duplicate active queue tickets per `(dropId, userId)` via a partial unique index, and emit live updates through `initSocketServer()` ([socketServer.js](server/sockets/socketServer.js)); write endpoints also use `createSlidingWindowRateLimiter()` ([rateLimiter.js](server/middleware/rateLimiter.js)).
+- **Simulated Payments ([paymentService.js](server/services/paymentService.js)):** `processSimulatedPayment()` marks transactions `SIMULATED_DEMO`, blocks raw credential fields (`cardNumber`, `cvv`, `pin`, etc.) with `HTTP 400`, computes fares strictly on the server, and supports simulated failure scenarios (`402`) for retry testing.
+- **Google Auth Verification ([googleAuthService.js](server/services/googleAuthService.js), [authService.js](server/services/authService.js)):** `verifyGoogleIdToken()` validates Google ID tokens via `OAuth2Client.verifyIdToken()` checking `aud`, `iss`, `exp`, and `email_verified` before `authenticateWithGoogle()` or `linkGoogleToAuthenticatedUser()` issues a JWT (blocking unlinked password-email collisions with `HTTP 409`).
 
 ---
 
@@ -423,40 +425,58 @@ Template files are included for both monorepo development and split cloud hostin
 # 1. Install root, server, and client dependencies
 npm install && npm --prefix server install && npm --prefix client install
 
-# 2. Configure local environment files from .env.example / server/.env.example / client/.env.local
-# (Never commit .env files to Git)
+# 2. Create local env files from .env.example, server/.env.example, and client/.env.example
+# (Keep real .env files out of Git)
 
-# 3. Seed demo users (Aman & Priya), 6 Indian Railway trains, 6 multiplexes & fallback movies/shows
+# 3. Seed demo users (Aman & Priya), 6 corridor trains, 6 cinemas & 18 fallback movies
 npm run seed
 
-# 4. Run full backend test suite sequentially (isolated mongodb-memory-server; 49/49 tests across 11 suites)
+# 4. Run backend tests sequentially on mongodb-memory-server (49 tests across 11 suites)
 npm test
 
-# 5. Start Express (:5000) + Vite (:5173) concurrently for local development
+# 5. Start backend (:5000) and frontend (:5173) together for local development
 npm run dev
 
 # 6. Build production frontend bundle into client/dist/
 npm run build
 ```
 
-Optional load verification against a provisioned disposable lab unit:
+Optional load test script against a temporary disposable seat (`isLabDisposable`):
 - Node HTTP runner: `npm run loadtest` (`server/scripts/loadtest.js`)
 - k6 script: `loadtest/k6-tatkal.js`
 
 ---
 
-## 12. Deployment & Recruiter Guides
+## 12. Deployment Notes
 
-- **Production Deployment, Google OAuth & MongoDB Atlas Checklist:** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
-- **3–5 Minute Demo Script & 20 Interview Q&As:** See [`docs/RECRUITER_PREP.md`](docs/RECRUITER_PREP.md)
-- **Portfolio Screenshot Checklist:** See [`docs/SCREENSHOT_CHECKLIST.md`](docs/SCREENSHOT_CHECKLIST.md)
+- **Deployment, Google OAuth & MongoDB Atlas Setup:** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+- **Screenshot Checklist:** See [`docs/SCREENSHOT_CHECKLIST.md`](docs/SCREENSHOT_CHECKLIST.md)
 
 ---
 
 ## 13. Known Limitations
 
-1. **Simulated Ticketing & Payments:** Train drops, berth quotas, multiplex showtimes, and payments are database simulations for educational/portfolio demonstration rather than live IRCTC/cinema/PSP integrations.
-2. **In-Memory Sliding-Window Rate Limiter:** `rateLimiter.js` tracks per-user request timestamps in Node memory (`BOOKING_RATE_LIMIT_MAX=25` / `10s`), which assumes a single backend instance (horizontal scaling would swap this store for Redis).
-3. **In-Process Queue & Expiry Sweepers:** Queue admission intervals and expired-hold sweeps run inside the Express Node process (`server.js`). On free hosting tiers that hibernate idle services, cold starts pause background sweeps until traffic wakes the process.
-4. **Google OAuth Testing Mode:** Before publishing in Google Cloud Console, Google Sign-In restricts logins to explicitly listed **Test Users** inside your OAuth consent screen.
-5. **Single-Region Multiplex Seed Data:** Showtimes and cinemas (`6` multiplex venues) are seeded primarily for demonstration cities (`Nagpur` and city-filtered views).
+1. **Simulated Trains, Movies & Payments:** Trains, berths, movie showtimes, tickets, and payments (`SIMULATED_DEMO`) only update TatkalEngine's own MongoDB database. It does not connect to IRCTC, real cinema systems, or real payment gateways.
+2. **Naive TOCTOU Demo Is Simulated:** The "Naive" half of the Naive vs Safe comparison on the Testing page uses an in-memory JavaScript simulation (`naiveSimulatedWinners`) rather than writing unsafely to real MongoDB seats. Only the Safe test and HTTP runner hit real backend hold APIs.
+3. **In-Memory Rate Limiter:** `rateLimiter.js` stores per-user request timestamps inside a Node `Map` (`BOOKING_RATE_LIMIT_MAX=25` per `10s`). This works only on a single backend server instance; running multiple instances behind a load balancer would require moving this state to Redis.
+4. **In-Process Queue & Hold Sweeper:** Waiting-room batch promotion and the `2s` hold expiry sweeper run as `setInterval` timers inside `server.js`. If a free hosting tier puts an idle server to sleep, background sweeps pause until traffic wakes it (though lazy expiry on checkout still blocks expired holds).
+5. **Google OAuth Testing Mode:** While the Google Cloud app stays in Testing mode, Google Sign-In allows only Google accounts added under Test Users.
+6. **Small Seeded Cinema Dataset:** Only 6 demo cinemas across 3 cities (`Nagpur`, `Mumbai`, `Pune`) are seeded.
+7. **Client-Side JWT Storage (`localStorage`):** JWT is stored in `localStorage`, which is exposed if the site has an XSS bug. An `httpOnly` cookie would be safer for production.
+
+---
+
+## 14. How It Works (4 Main Flows)
+
+1. **Hold (`acquireHold` / `acquireMovieSeatHold`):**
+   - First, `validateAndNormalizeUnitIds()` (`server/utils/validators.js`) checks and sorts selected seat IDs so lock order stays consistent.
+   - Single seats lock in one `findOneAndUpdate`; multiple seats lock one by one inside `runWithOptionalTransaction()` (`server/utils/dbTransaction.js`) in `acquireHold()` (`server/services/inventoryService.js`) or `acquireMovieSeatHold()` (`server/services/movieBookingService.js`). Throwing `HTTP 409` on conflict inside `session.withTransaction()` causes MongoDB's driver to automatically abort and roll back on replica sets; on standalone MongoDB (`session === null`), the `catch` block calls `releaseUnitsByHoldToken()` or `releaseMovieSeatsByHoldToken()`.
+2. **Confirm & Idempotency (`confirmBooking` / `confirmMovieBooking`):**
+   - `computeIdempotencyRequestHash()` (`server/services/bookingService.js`) and `computeMovieIdempotencyHash()` (`server/services/movieBookingService.js`) hash `{ holdToken, paymentMethod }`.
+   - Before modifying seats, `resolveReplayResponse()` / `resolveMovieBookingReplay()` checks `(userId, idempotencyKey)`: identical retries return the existing booking (`200`), while changed payloads return `409`. Otherwise it runs `processSimulatedPayment()` (`server/services/paymentService.js`), marks units `BOOKED`, and saves the ticket.
+3. **Expiry (`startHoldSweeper` / `sweepExpiredHolds` / lazy expiry):**
+   - If a user reaches checkout after `120s`, `expireHoldTokenLazily()` (`server/services/holdExpiryService.js`) or `expireMovieHoldLazily()` (`server/services/movieBookingService.js`) frees the seat and returns `409`.
+   - Every `2000ms`, `startHoldSweeper()` runs `sweepExpiredHolds()` (`server/services/holdExpiryService.js`) to reset expired `HELD` seats back to `AVAILABLE` (without deleting seat documents), emit Socket events, and trigger train waitlist promotion.
+4. **Cancel (`cancelBooking` / `cancelMovieBooking`):**
+   - `cancelBooking()` (`server/services/bookingService.js`) and `cancelMovieBooking()` (`server/services/movieBookingService.js`) use conditional `findOneAndUpdate` so repeated cancel clicks cannot double-release seats, set paid tickets to `REFUNDED`, and reset units/seats to `AVAILABLE`.
+   - For trains, `cancelBooking()` also calls `promoteForReleasedUnits()` (`server/services/waitlistService.js`) to promote waitlisted tickets in FIFO order.

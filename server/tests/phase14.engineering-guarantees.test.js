@@ -299,7 +299,7 @@ describe("Phase 14 — Audit Bug Fixes & Five Engineering Guarantees Verificatio
     }
   });
 
-  it("2. Atomic Booking & Multi-Seat Deadlock Safety: sorted lock order + partial multi-unit hold expiration guard", async () => {
+  it("2. Atomic Booking & Multi-Seat Lock Ordering: sorted lock order + partial multi-unit hold expiration guard", async () => {
     const amanRes = await api(baseUrl, "/api/auth/demo", { method: "POST", body: { persona: "Aman" } });
     const priyaRes = await api(baseUrl, "/api/auth/demo", { method: "POST", body: { persona: "Priya" } });
     const slug = "12290-nagpur-csmt-duronto";
@@ -309,7 +309,7 @@ describe("Phase 14 — Audit Bug Fixes & Five Engineering Guarantees Verificatio
       .limit(2)
       .lean();
 
-    // Reverse unitIds order concurrently -> sorted acquisition prevents deadlocks
+    // Reverse unitIds order concurrently -> sorted acquisition keeps lock order consistent
     const [r1, r2] = await Promise.all([
       api(baseUrl, "/api/bookings/hold", {
         method: "POST",

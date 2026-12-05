@@ -474,7 +474,7 @@ function AppShell() {
               <div className="te-card p-10 text-center">
                 <div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-[#2563EB] border-t-transparent" />
                 <p className="mt-3 text-xs font-semibold text-[#64748B]">
-                  Loading Engineering Proof Lab...
+                  Loading Testing Page...
                 </p>
               </div>
             }

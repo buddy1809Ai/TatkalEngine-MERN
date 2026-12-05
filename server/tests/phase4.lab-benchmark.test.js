@@ -34,7 +34,7 @@ async function api(baseUrl, path, { method = "GET", token = null, body = null, h
   return { status: res.status, data };
 }
 
-describe("Phase 4 — Engineering Proof Lab, Concurrency Storm & Telemetry", () => {
+describe("Phase 4 — Testing Page, Concurrency Storm & Telemetry", () => {
   let mongod;
   let httpServer;
   let ioServer;
