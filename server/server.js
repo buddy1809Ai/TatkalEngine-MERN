@@ -8,6 +8,7 @@ dotenv.config({ path: path.resolve(__dirname, ".env"), override: true });
 const { createApp } = require("./app");
 const { connectDB, disconnectDB, inspectMongoUri, verifyDatabaseConnection } = require("./config/db");
 const { initSocketServer } = require("./sockets/socketServer");
+const { parseAllowedOrigins } = require("./utils/corsOrigins");
 const { startQueueProcessor, stopQueueProcessor } = require("./services/queueService");
 const { startHoldSweeper, stopHoldSweeper } = require("./services/holdExpiryService");
 const { warmInitialCatalog } = require("./services/movieCatalogService");
@@ -42,6 +43,8 @@ async function startServer() {
     server.listen(port, host, resolve);
   });
 
+  const allowedOrigins = parseAllowedOrigins();
+  console.log(`[TatkalEngine] CORS allowed origins (${allowedOrigins.length}): ${allowedOrigins.join(", ")}`);
   console.log(`[TatkalEngine] Server + Socket.io listening on http://${host}:${port}`);
 
   async function shutdown(signal) {

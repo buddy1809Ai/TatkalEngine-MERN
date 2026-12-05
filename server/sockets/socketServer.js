@@ -11,7 +11,7 @@ const { buildCorsOriginOption } = require("../utils/corsOrigins");
 function initSocketServer(httpServer) {
   const io = new Server(httpServer, {
     cors: {
-      origin: buildCorsOriginOption(process.env.CLIENT_URL),
+      origin: buildCorsOriginOption(),
       methods: ["GET", "POST"],
       credentials: true
     }

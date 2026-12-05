@@ -1,7 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const { getDatabaseStatus } = require("./config/db");
-const { buildCorsOriginOption } = require("./utils/corsOrigins");
+const { buildCorsOriginOption, getCorsDiagnostics } = require("./utils/corsOrigins");
 const { getCatalogHealthMetadata } = require("./services/movieCatalogService");
 const requireDatabase = require("./middleware/requireDatabase");
 const { notFoundHandler, errorHandler } = require("./middleware/errorHandler");
@@ -22,12 +22,17 @@ function createApp() {
   // Trust first reverse-proxy hop (Railway / Render) so rate limiting uses client IP accurately
   app.set("trust proxy", 1);
 
-  app.use(
-    cors({
-      origin: buildCorsOriginOption(process.env.CLIENT_URL),
-      credentials: true
-    })
-  );
+  const corsOptions = {
+    origin: buildCorsOriginOption(),
+    credentials: true,
+    methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key"],
+    exposedHeaders: ["Retry-After"],
+    optionsSuccessStatus: 204
+  };
+
+  app.options("*", cors(corsOptions));
+  app.use(cors(corsOptions));
   app.use(express.json({ limit: "1mb" }));
 
   app.get("/api/health", (req, res) => {
@@ -36,6 +41,7 @@ function createApp() {
     const connectedClients =
       typeof io?.engine?.clientsCount === "number" ? io.engine.clientsCount : 0;
     const movieCatalog = getCatalogHealthMetadata();
+    const corsDiagnostics = getCorsDiagnostics();
 
     res.status(200).json({
       success: true,
@@ -46,6 +52,7 @@ function createApp() {
         status: "up"
       },
       database,
+      cors: corsDiagnostics,
       socket: {
         initialized: Boolean(io),
         status: io ? "active" : "standby",

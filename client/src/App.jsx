@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef, lazy, Suspense } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import * as authApi from "./services/authApi";
+import { getApiBaseUrl } from "./services/api";
 import * as dropApi from "./services/dropApi";
 import { useDropSocket } from "./hooks/useDropSocket";
 import { getDefaultJourneyDate } from "./utils/dropMetadata";
@@ -86,6 +87,8 @@ function AppShell() {
     typeof navigator !== "undefined" ? navigator.onLine === false : false
   );
 
+  const [backendReachable, setBackendReachable] = useState(true);
+  const [backendError, setBackendError] = useState("");
   const [dbConnected, setDbConnected] = useState(true);
   const [healthData, setHealthData] = useState(null);
   const [drops, setDrops] = useState([]);
@@ -175,10 +178,26 @@ function AppShell() {
     try {
       const res = await authApi.getHealth();
       setHealthData(res);
+      setBackendReachable(true);
+      setBackendError("");
       setDbConnected(Boolean(res?.database?.connected));
-    } catch {
+    } catch (err) {
       setHealthData(null);
-      setDbConnected(false);
+      const isDbUnavailable =
+        err?.status === 503 || err?.code === "DATABASE_UNAVAILABLE" || err?.data?.database?.connected === false;
+      if (isDbUnavailable) {
+        setBackendReachable(true);
+        setBackendError("");
+        setDbConnected(false);
+      } else {
+        setBackendReachable(false);
+        setBackendError(
+          err?.message ||
+            "Unable to reach TatkalEngine API from this browser origin (check backend URL and CORS CLIENT_URL)."
+        );
+        // Do not report MongoDB as disconnected when the API transport or CORS preflight failed
+        setDbConnected(true);
+      }
     }
   }, []);
 
@@ -317,6 +336,7 @@ function AppShell() {
         activeTab={activeTab}
         onNavigate={handleNavigate}
         socketState={socketState}
+        backendReachable={backendReachable}
         dbConnected={dbConnected}
         notificationCount={toasts.length}
         onShowNotifications={() => {
@@ -361,7 +381,29 @@ function AppShell() {
           </div>
         )}
 
-        {!dbConnected && (
+        {!backendReachable && (
+          <div
+            role="alert"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-[#DC2626] shadow-sm"
+          >
+            <span>
+              <strong>Backend connection blocked or unreachable:</strong>{" "}
+              {backendError} Target API: <code className="font-mono">{getApiBaseUrl() || "(unset)"}</code> — verify backend availability and CORS <code className="font-mono">CLIENT_URL</code> allowlist.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                loadHealth();
+                loadCatalog();
+              }}
+              className="rounded-xl border border-red-300 bg-white px-3 py-1.5 text-xs font-bold text-[#DC2626] hover:bg-red-100"
+            >
+              Retry Connection
+            </button>
+          </div>
+        )}
+
+        {backendReachable && !dbConnected && (
           <div
             role="alert"
             className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-[#B45309] shadow-sm"

@@ -13,6 +13,7 @@ export default function Navbar({
   activeTab,
   onNavigate,
   socketState,
+  backendReachable = true,
   dbConnected,
   notificationCount = 0,
   onShowNotifications,
@@ -131,14 +132,20 @@ export default function Navbar({
                 : "border-[#E2E8F0] bg-[#F8FAFC] text-[#172033]"
             }`}
             title={
-              socketState === "connected"
+              !backendReachable
+                ? "Backend API Unreachable or Blocked by CORS"
+                : !dbConnected
+                ? "MongoDB Database Disconnected"
+                : socketState === "connected"
                 ? "Live Socket.io Queue & Inventory Updates Connected"
                 : "Simulated Educational Environment"
             }
           >
             <span
               className={`h-2 w-2 rounded-full ${
-                dbConnected
+                !backendReachable
+                  ? "bg-[#DC2626]"
+                  : dbConnected
                   ? socketState === "connected"
                     ? "bg-[#21A366]"
                     : inMovieMode
@@ -149,7 +156,13 @@ export default function Navbar({
               aria-hidden="true"
             />
             <span>
-              Demo<span className="hidden md:inline lg:hidden xl:inline"> Environment</span>
+              {!backendReachable ? (
+                "API Offline"
+              ) : (
+                <>
+                  Demo<span className="hidden md:inline lg:hidden xl:inline"> Environment</span>
+                </>
+              )}
             </span>
           </div>
 

@@ -67,6 +67,10 @@ describe("Phase 15 — Railway Deployment Readiness, CORS Safety & Account Linki
       parseAllowedOrigins("https://tatkal-client.vercel.app/, http://localhost:5173/ , "),
       ["https://tatkal-client.vercel.app", "http://localhost:5173"]
     );
+    assert.deepEqual(
+      parseAllowedOrigins('"https://tatkal-engine-mern.vercel.app/trains"'),
+      ["https://tatkal-engine-mern.vercel.app"]
+    );
 
     const allowedRes = await fetch(`${baseUrl}/api/health`, {
       headers: { Origin: "https://tatkal-client.vercel.app" }
@@ -76,6 +80,25 @@ describe("Phase 15 — Railway Deployment Readiness, CORS Safety & Account Linki
       allowedRes.headers.get("access-control-allow-origin"),
       "https://tatkal-client.vercel.app"
     );
+    const allowedHealthBody = await allowedRes.json();
+    assert.equal(allowedHealthBody.cors.configuredOriginsCount, 2);
+    assert.equal(allowedHealthBody.cors.usingDefaultLocalhostOnly, false);
+
+    // Preflight OPTIONS from allowed Vercel origin including Idempotency-Key & Authorization must pass
+    const preflightRes = await fetch(`${baseUrl}/api/bookings/confirm`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://tatkal-client.vercel.app",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type,idempotency-key"
+      }
+    });
+    assert.equal(preflightRes.status, 204);
+    assert.equal(
+      preflightRes.headers.get("access-control-allow-origin"),
+      "https://tatkal-client.vercel.app"
+    );
+    assert.equal(preflightRes.headers.get("access-control-allow-credentials"), "true");
 
     const devRes = await fetch(`${baseUrl}/api/health`, {
       headers: { Origin: "http://localhost:5173" }
@@ -86,7 +109,9 @@ describe("Phase 15 — Railway Deployment Readiness, CORS Safety & Account Linki
     const blockedRes = await fetch(`${baseUrl}/api/health`, {
       headers: { Origin: "https://untrusted.example.com" }
     });
+    const blockedBody = await blockedRes.json();
     assert.equal(blockedRes.status, 403);
+    assert.equal(blockedBody.code, "CORS_ORIGIN_FORBIDDEN");
     assert.equal(blockedRes.headers.get("access-control-allow-origin"), null);
   });
 

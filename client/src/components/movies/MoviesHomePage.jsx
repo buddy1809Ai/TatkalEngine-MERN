@@ -35,7 +35,7 @@ const DEFAULT_CATALOG_STATE = {
   availableCities: ["Nagpur", "Mumbai", "Pune"],
   availableLanguages: [],
   availableGenres: [],
-  catalogSource: "LOCAL_FALLBACK",
+  catalogSource: null,
   tmdbConfigured: false,
   tmdbFallbackNotice: null,
   attribution: "This product uses the TMDB API but is not endorsed or certified by TMDB."
@@ -164,9 +164,13 @@ export default function MoviesHomePage({
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DDD6FE] bg-[#F3F0FF] px-3 py-1 text-[11px] font-bold text-[#6035E8]">
                   <Clapperboard className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>
-                    {catalog.catalogSource === "TMDB"
+                    {error
+                      ? "Catalog Connection Error"
+                      : catalog.catalogSource === "TMDB"
                       ? "Live TMDB India Discovery • Demo Showtimes"
-                      : "Fallback Local Catalog • Simulated Cinemas"}
+                      : catalog.catalogSource === "LOCAL_FALLBACK"
+                      ? "Fallback Local Catalog • Simulated Cinemas"
+                      : "Cinema Discovery • Simulated Showtimes"}
                   </span>
                 </span>
               </div>
@@ -395,9 +399,15 @@ export default function MoviesHomePage({
               : `${DISCOVERY_TABS.find((t) => t.id === category)?.label || "Movies"} in ${city}`}
           </h2>
           <p className="text-xs text-[#6B7190]">
-            Showing {catalog.movies.length} of {catalog.totalResults} result(s) (Page {catalog.page} of{" "}
-            {catalog.totalPages}) •{" "}
-            {catalog.catalogSource === "TMDB" ? "TMDB Catalog" : "Seeded Fallback Catalog"}
+            {error
+              ? "Movie catalog could not be loaded from backend."
+              : `Showing ${catalog.movies.length} of ${catalog.totalResults} result(s) (Page ${catalog.page} of ${catalog.totalPages}) • ${
+                  catalog.catalogSource === "TMDB"
+                    ? "TMDB Catalog"
+                    : catalog.catalogSource === "LOCAL_FALLBACK"
+                    ? "Seeded Fallback Catalog"
+                    : "Loading Catalog..."
+                }`}
           </p>
         </div>
       </div>
